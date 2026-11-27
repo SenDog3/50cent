@@ -553,9 +553,14 @@ def send_post_closure_notifications(poll_id):
                          "\n".join(f"• {c}" for c in external))
 
         admin_text = f"📋 Опрос {poll_id} завершён.\n\n" + "\n\n".join(parts)
-        send_message(int(ID_MAIN), admin_text)
+        
+        admin_ids = get_admin_ids()
+        for admin_id in admin_ids:
+            try:
+                send_message(admin_id, admin_text)
+            except Exception as e:
+                print(f"Не удалось отправить админу {admin_id}: {e}")
                
-
         # --- Создаём TXT и отправляем админу ---
         output_path = f'/app/data/txt_results/missing_{poll_id}.txt'
         if generate_missing_voters_txt(poll_id, output_path):
