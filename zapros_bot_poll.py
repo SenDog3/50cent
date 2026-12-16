@@ -15,12 +15,13 @@ logger = logging.getLogger(__name__)
 # Константы
 BOT_TOKEN = os.getenv('BOT_TOKEN')
 ID_MAIN = os.getenv('ID_MAIN')
-GROUP_ID = os.getenv('GROUP_ID') # group_id_moto - исправить в переменных
-thread_id = os.getenv('THREAD_ID') # для мото 42 - исправить в переменных
+GROUP_ID = os.getenv('GROUP_ID') 
+thread_id = os.getenv('THREAD_ID') 
 
 logger.info(f"TRY SEND: chat_id={GROUP_ID!r} (type={type(GROUP_ID).__name__}), thread={thread_id!r}")
 
 BASE_URL = f'https://api.telegram.org/bot{BOT_TOKEN}'
+session = requests.Session()
 
 user_states = {}
 STATE_TIMEOUT = 3600
@@ -524,7 +525,7 @@ def send_post_closure_notifications(poll_id):
 
         message_text = (
             "📣 Опрос завершён!\n\n"
-            "К сожалению, вы не приняли участие в голосовании в moto.\n\n"
+            "К сожалению, вы не приняли участие в голосовании.\n\n"
             "Это нарушение правил.\n"
             "Зайди в чат дружины, будь с нами и напиши админу!"
         )
@@ -620,7 +621,8 @@ def get_updates(offset=None):
     url = f'{BASE_URL}/getUpdates'
     params = {'timeout': 30, 'offset': offset}
     try:
-        response = requests.get(url, params=params, timeout=35)
+        response = session.get(url, params=params, timeout=40)   # было requests.get(..., timeout=35)
+
         return response.json()
     except Exception as e:
         logger.error(f"Ошибка получения обновлений: {e}")
@@ -952,40 +954,43 @@ def main():
     logger.info("Запуск бота для создания опросов...")
     send_message(int(ID_MAIN), "опрос_бот запущен (long polling)...")
     offset = None
+    backoff = 1
 
     while True:
         try:
-            updates = get_updates(offset)
-            if updates is None:
-                time.sleep(5)
+            data = get_updates(offset)
+            if data is None:                       # сетевой сбой
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 60)
+                continue
+            backoff = 1
+
+            if not data.get('ok'):                 # ошибка API — ВИДИМО её
+                logger.error(f"API вернул ошибку: {data}")
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 60)
                 continue
 
-            if updates and updates.get('ok') and updates.get('result'):
-                for update in updates['result']:
-                    offset = update['update_id'] + 1
-
+            for update in data.get('result', []):
+                offset = update['update_id'] + 1
+                try:
                     if 'message' in update:
                         message = update['message']
-                        chat = message['chat']
-                        chat_id = chat['id']
-                        chat_type = chat['type']
-
-                        if chat_type == 'private':
+                        if message['chat']['type'] == 'private':
                             handle_message(message)
-
                     elif 'poll_answer' in update:
                         handle_polling(update)
-
-            time.sleep(1)
+                except Exception:
+                    logger.exception('Ошибка обработки апдейта')
 
         except KeyboardInterrupt:
             logger.info("Бот остановлен пользователем")
             break
-        except Exception as e:
-            logger.error(f"Критическая ошибка: {e}")
-            time.sleep(5)
-
-
+        except Exception:
+            logger.exception('Критическая ошибка в главном цикле')
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 60)
+            
 if __name__ == '__main__':
     main()
 
